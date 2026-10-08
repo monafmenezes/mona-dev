@@ -35,9 +35,16 @@ fila=0
     echo
     echo "Próximo passo (checkpoint de $quando):"
     awk '/^#+ .*[Pp]róximo passo/{p=1;next} p&&/^#+ /{exit} p' "$checkpoint" \
-      | grep -v '^[[:space:]]*$' | head -6
+      | grep -v '^[[:space:]]*$' | head -4
+    # O checkpoint é foto: o que foi commitado depois dele pode já ter feito o próximo passo.
+    depois=$(git -C "$cwd" log --oneline --since="@$(date -r "$checkpoint" +%s 2>/dev/null || echo 0)" 2>/dev/null | head -3)
+    if [ -n "$depois" ]; then
+      echo
+      echo "⚠️ Commits depois do checkpoint (confira se o passo acima já foi feito):"
+      echo "$depois"
+    fi
     echo
     echo "Completo: .claude/checkpoint.md · não releia o repo pra se situar."
   fi
-} | head -15
+} | head -18
 exit 0
