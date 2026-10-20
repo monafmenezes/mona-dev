@@ -25,6 +25,9 @@ Fonte e espelhos, com a data de cada um — espelho mais velho que a fonte está
 ## Ideias não triadas
 !`grep '^- \[ \]' .claude/ideias.md 2>/dev/null || echo "(fila vazia)"`
 
+## Ideias em aberto no backlog (só a contagem)
+!`awk '/^## /{p=($0 ~ /Ideias em aberto/)} p && /^- / && !/^- \[ \]/' .claude/ideias.md 2>/dev/null | wc -l`
+
 ---
 
 Grave `.claude/checkpoint.md` **substituindo** o anterior (o histórico está no git e na

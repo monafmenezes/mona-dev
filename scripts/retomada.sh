@@ -13,8 +13,10 @@ cwd=$(printf '%s' "$entrada" | jq -r '.cwd // ""')
 checkpoint="$cwd/.claude/checkpoint.md"
 ideias="$cwd/.claude/ideias.md"
 
-fila=0
-[ -f "$ideias" ] && fila=$(grep -c '^- \[ \]' "$ideias" 2>/dev/null || echo 0)
+fila=0; backlog=0
+[ -f "$ideias" ] && fila=$(grep -c '^- \[ \]' "$ideias" 2>/dev/null || true)
+# Backlog = tópicos escritos à mão em "## Ideias em aberto" (já triados, sem checkbox).
+[ -f "$ideias" ] && backlog=$(awk '/^## /{p=($0 ~ /Ideias em aberto/)} p && /^- / && !/^- \[ \]/' "$ideias" | wc -l | tr -d ' ')
 
 # Nada gravado neste projeto: sai mudo, custo zero.
 [ -f "$checkpoint" ] || [ "$fila" -gt 0 ] || exit 0
@@ -29,6 +31,7 @@ fila=0
   fi
 
   [ "$fila" -gt 0 ] && echo "💡 $fila ideia(s) não triada(s) — /ideias"
+  [ "$backlog" -gt 0 ] && echo "📋 $backlog ideia(s) em aberto no backlog"
 
   if [ -f "$checkpoint" ]; then
     quando=$(date -r "$checkpoint" '+%d/%m %H:%M' 2>/dev/null || echo "?")
