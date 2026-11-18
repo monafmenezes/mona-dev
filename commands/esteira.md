@@ -9,6 +9,10 @@ Rode, a partir da raiz do projeto e **em segundo plano** (leva de 10 a 40 minuto
 ${CLAUDE_PLUGIN_ROOT}/esteira/esteira.sh $ARGUMENTS
 ```
 
+Para mais uma volta num branch que a esteira já entregou (ela leu o relatório e quer
+um conserto), passe o motivo, com a evidência, em `CONTINUAR="..."` antes do comando: o
+executor retoma a mesma sessão no mesmo worktree, e portões e revisores rodam de novo.
+
 Se o projeto não tem `.claude/esteira.sh`, não rode: mostre o modelo
 `${CLAUDE_PLUGIN_ROOT}/esteira/projeto.exemplo.sh` e monte a configuração com ela
 (portões, banco, env falso, revisores).

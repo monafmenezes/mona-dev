@@ -6,7 +6,9 @@
 # e decide.
 #
 # uso, da raiz do projeto: esteira.sh <fatia> <task> [modelo]    ex.: esteira.sh 033 T004
-# ajustes: RODADAS=3 ORCAMENTO_POR_CHAMADA=3 TETO=8 (US$ da task inteira)
+# ajustes: RODADAS=3 ORCAMENTO_POR_CHAMADA=3 TETO=8 (US$ desta execução)
+# mais uma volta num branch que já passou (pedido dela depois de ler o relatório):
+#   CONTINUAR="o que consertar" esteira.sh 033 T004
 #
 # O que é do projeto (portões, banco, env, revisores) mora em .claude/esteira.sh do
 # projeto; o modelo comentado é projeto.exemplo.sh, ao lado deste arquivo.
@@ -43,7 +45,7 @@ WT=$RAIZ/.claude/worktrees/esteira-$ID
 REL=$RAIZ/.claude/esteira/$ID
 BANCO=esteira-$ID
 ARQ=$(cd "$RAIZ" && arquivo_de_tasks "$FATIA")
-BASE=$(git -C "$RAIZ" rev-parse HEAD)
+CONTINUAR=${CONTINUAR:-}
 
 diz() { echo "[$(date +%H:%M:%S)] $*"; }
 morre() { diz "parou: $*"; exit 1; }
@@ -53,21 +55,31 @@ morre() { diz "parou: $*"; exit 1; }
 claude auth status >/dev/null 2>&1 || morre "o claude não está logado (claude auth login)"
 command -v jq >/dev/null || morre "falta o jq"
 grep -q "\*\*$TASK\*\*" "$RAIZ/$ARQ" || morre "$TASK não está em $ARQ"
-git -C "$RAIZ" show-ref -q "refs/heads/$BRANCH" && morre "o branch $BRANCH já existe; apague ou leve antes"
-[ -e "$WT" ] && morre "o worktree $WT já existe"
+if [ -n "$CONTINUAR" ]; then
+  [ -d "$WT" ] && [ -s "$REL/sessao" ] && [ -s "$REL/base" ] || morre "não há esteira de $FATIA $TASK para continuar"
+  [ -z "$(git -C "$WT" status --porcelain)" ] || morre "o worktree tem mudança sem foto; confira antes de continuar"
+  BASE=$(cat "$REL/base")
+else
+  git -C "$RAIZ" show-ref -q "refs/heads/$BRANCH" && morre "o branch $BRANCH já existe; apague, leve ou use CONTINUAR"
+  [ -e "$WT" ] && morre "o worktree $WT já existe"
+  BASE=$(git -C "$RAIZ" rev-parse HEAD)
+fi
 
 mkdir -p "$REL"
 # Worktree e relatório nunca entram no git do projeto.
 for d in .claude/worktrees/ .claude/esteira/; do
   git -C "$RAIZ" check-ignore -q "$d" || echo "/$d" >> "$(git -C "$RAIZ" rev-parse --git-common-dir)/info/exclude"
 done
-diz "$FATIA $TASK em $MODELO, a partir de $(git -C "$RAIZ" log -1 --format='%h %s' | cut -c1-60)"
+diz "$FATIA $TASK em $MODELO, a partir de $(git -C "$RAIZ" log -1 --format="%h %s" "$BASE" | cut -c1-60)"
 
 # --- worktree e banco --------------------------------------------------------------
 
-git -C "$RAIZ" worktree add -q -b "$BRANCH" "$WT" "$BASE"
-for p in "${LINKAR[@]}"; do ln -s "$RAIZ/$p" "$WT/$p"; done
-for p in "${COPIAR[@]}"; do cp -r "$RAIZ/$p" "$WT/$p"; done
+if [ -z "$CONTINUAR" ]; then
+  git -C "$RAIZ" worktree add -q -b "$BRANCH" "$WT" "$BASE"
+  for p in "${LINKAR[@]}"; do ln -s "$RAIZ/$p" "$WT/$p"; done
+  for p in "${COPIAR[@]}"; do cp -r "$RAIZ/$p" "$WT/$p"; done
+  echo "$BASE" > "$REL/base"
+fi
 
 # Banco descartável por task, se o projeto usa (IMAGEM_DO_BANCO vazio: sem banco).
 if [ -n "$IMAGEM_DO_BANCO" ]; then
@@ -90,7 +102,7 @@ no_worktree executor preparar_banco > "$REL/banco-executor.log" 2>&1 || morre "a
 # --- os três papéis ----------------------------------------------------------------
 
 GASTO=0
-SESSAO=""
+SESSAO=$(cat "$REL/sessao" 2>/dev/null || true)
 soma() { GASTO=$(awk -v a="$GASTO" -v b="${1:-0}" 'BEGIN{printf "%.2f", a+b}'); }
 custo() { printf '%.2f' "$(jq -r '.total_cost_usd // 0' "$1" 2>/dev/null || echo 0)"; }
 
@@ -104,6 +116,7 @@ executor() { # rodada, texto
     < /dev/null > "$saida" 2> "$REL/executor-$1.err" || true
   SESSAO=$(jq -r '.session_id // empty' "$saida" 2>/dev/null || true)
   [ -n "$SESSAO" ] || morre "o executor não respondeu (executor-$1.err)"
+  echo "$SESSAO" > "$REL/sessao"
   soma "$(custo "$saida")"
   diz "executor: US\$ $(custo "$saida") (total US\$ $GASTO)"
 }
@@ -185,12 +198,20 @@ PEDIDO=$(sed -e "s|{PASTA}|$PASTA_DE_TRABALHO|g" -e "s|{BRANCH}|$BRANCH|g" -e "s
   -e "s|{FATIA}|$FATIA|g" -e "s|{ARQUIVO_TASKS}|$ARQ|g" -e "s|{RAIZ}|$WT|g" "$PROMPT_EXECUTOR")
 [ -n "$NOTAS_DO_EXECUTOR" ] && PEDIDO+=$'\n\n'"Deste projeto:"$'\n'"$NOTAS_DO_EXECUTOR"
 
-rodada=1
+# Continuando, a numeração segue a das voltas anteriores e o pedido é o dela.
+primeira=1
+if [ -n "$CONTINUAR" ]; then
+  primeira=$(( $(ls "$REL"/executor-*.json | wc -l) + 1 ))
+  PEDIDO="Mais uma rodada, pedida por quem revisa depois de ler o relatório:"$'\n\n'"$CONTINUAR"$'\n\n'"Conserte, cubra com teste e rode de novo as verificações."
+fi
+LIMITE=$((primeira + RODADAS - 1))
+rodada=$primeira
 executor $rodada "$PEDIDO"
 while :; do
-  if [ -z "$(git -C "$WT" status --porcelain)" ] && git -C "$WT" diff --quiet "$BASE"; then
+  # Sem nada fora da última foto: o executor não mexeu em nada nesta rodada.
+  if [ -z "$(git -C "$WT" status --porcelain)" ]; then
     LINHAS+=("rodada $rodada · o executor não mudou nada")
-    MOTIVO="REPROVADO (rodada $rodada de $RODADAS): nenhum arquivo mudou no worktree. Implemente a task; se uma permissão foi negada, refaça como comando simples, sem ';', '&&' ou '|'."
+    MOTIVO="REPROVADO (rodada $rodada de $LIMITE): nenhum arquivo mudou no worktree. Implemente a task; se uma permissão foi negada, refaça como comando simples, sem ';', '&&' ou '|'."
   elif portoes $rodada; then
     LINHAS+=("rodada $rodada · portões verdes")
     fotografar
@@ -198,21 +219,21 @@ while :; do
       RESULTADO="aprovado"
       break
     fi
-    MOTIVO="REPROVADO pelos revisores (rodada $rodada de $RODADAS). Conserte os itens [bloqueia]; os [aviso] ficam a seu critério. Depois rode de novo as verificações.$MOTIVO"
+    MOTIVO="REPROVADO pelos revisores (rodada $rodada de $LIMITE). Conserte os itens [bloqueia]; os [aviso] ficam a seu critério. Depois rode de novo as verificações.$MOTIVO"
   else
     LINHAS+=("rodada $rodada · portão reprovou")
-    MOTIVO="REPROVADO pelo portão externo (rodada $rodada de $RODADAS). Motivo e evidência:"$'\n\n'"$MOTIVO"$'\n\n'"Corrija a causa (não o teste) e rode de novo as verificações."
+    MOTIVO="REPROVADO pelo portão externo (rodada $rodada de $LIMITE). Motivo e evidência:"$'\n\n'"$MOTIVO"$'\n\n'"Corrija a causa (não o teste) e rode de novo as verificações."
   fi
   echo "$MOTIVO" > "$REL/reprovacao-$rodada.md"
   rodada=$((rodada + 1))
-  if [ $rodada -gt "$RODADAS" ]; then RESULTADO="esgotou as $RODADAS rodadas"; break; fi
+  if [ $rodada -gt "$LIMITE" ]; then RESULTADO="esgotou as $RODADAS rodadas"; break; fi
   if awk -v a="$GASTO" -v t="$TETO" 'BEGIN{exit !(a>=t)}'; then RESULTADO="bateu o teto de US\$ $TETO"; break; fi
   executor $rodada "$MOTIVO"
 done
 
 # --- relatório ---------------------------------------------------------------------
 
-ultima=$((rodada > RODADAS ? RODADAS : rodada))
+ultima=$((rodada > LIMITE ? LIMITE : rodada))
 {
   echo "# Esteira · $FATIA $TASK · $RESULTADO"
   echo
