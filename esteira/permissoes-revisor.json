@@ -1,0 +1,2 @@
+{"permissions":{"allow":["Read","Grep","Glob","Bash(git diff:*)","Bash(git show:*)","Bash(git log:*)","Bash(git grep:*)","Bash(git ls-tree:*)","Bash(grep:*)","Bash(ls:*)","Bash(cat:*)","Bash(sed -n:*)"],
+"deny":["Edit","Write","NotebookEdit","WebFetch","WebSearch","Read(**/.env)","Read(**/.env.*)","Read(**/producao.env)","Read(~/segredos/**)","Read(~/acerto-carga/**)","Bash(cat .env*)","Bash(cat **/.env*)"]}}
