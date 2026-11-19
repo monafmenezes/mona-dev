@@ -30,6 +30,9 @@ NOTAS_DO_EXECUTOR=""
 ambiente_de_teste() { export DATABASE_URL="$1" DATABASE_URL_TESTE="$1"; }
 preparar_banco() { :; }
 arquivo_de_tasks() { ls -d specs/"$1"-*/tasks.md | head -1; }
+# Lições: o que uma reprovação ensinou e vale para as próximas tasks. Versionado no
+# projeto; entra no pedido do executor e dos revisores.
+LICOES=$RAIZ/.claude/esteira-licoes.md
 source "$RAIZ/.claude/esteira.sh"
 
 FATIA=${1:?uso: esteira.sh <fatia> <task> [modelo]}
@@ -48,7 +51,23 @@ ARQ=$(cd "$RAIZ" && arquivo_de_tasks "$FATIA")
 CONTINUAR=${CONTINUAR:-}
 
 diz() { echo "[$(date +%H:%M:%S)] $*"; }
-morre() { diz "parou: $*"; exit 1; }
+morre() { diz "parou: $*"; [ "$ESTADO_LIGADO" = 1 ] && estado parou "$*"; exit 1; }
+ESTADO_LIGADO=0
+
+# estado.json: o que a tela (painel.sh) lê. fase: preparando, executor, portões,
+# revisores, aprovado, reprovado, parou.
+FASE=preparando; RODADA_ATUAL=0; LIMITE_ATUAL=${RODADAS:-3}; GASTO=0
+estado() { # fase [detalhe]
+  FASE=$1
+  jq -n --arg fatia "$FATIA" --arg task "$TASK" --arg modelo "$MODELO" --arg fase "$1" \
+    --arg detalhe "${2:-}" --argjson rodada "$RODADA_ATUAL" --argjson limite "$LIMITE_ATUAL" \
+    --argjson gasto "$GASTO" --arg branch "$BRANCH" --arg pid "$$" \
+    --arg desde "$INICIO" --arg agora "$(date -Iseconds)" \
+    '{fatia:$fatia,task:$task,modelo:$modelo,fase:$fase,detalhe:$detalhe,rodada:$rodada,
+      limite:$limite,gasto:$gasto,branch:$branch,pid:($pid|tonumber),desde:$desde,atualizado:$agora}' \
+    > "$REL/estado.json.tmp" && mv "$REL/estado.json.tmp" "$REL/estado.json"
+}
+INICIO=$(date -Iseconds)
 
 # --- antes de gastar ---------------------------------------------------------------
 
@@ -63,9 +82,13 @@ else
   git -C "$RAIZ" show-ref -q "refs/heads/$BRANCH" && morre "o branch $BRANCH já existe; apague, leve ou use CONTINUAR"
   [ -e "$WT" ] && morre "o worktree $WT já existe"
   BASE=$(git -C "$RAIZ" rev-parse HEAD)
+  rm -rf "$REL" # o que sobrou de uma esteira jogada fora
 fi
 
 mkdir -p "$REL"
+exec > >(tee -a "$REL/saida.log") 2>&1
+ESTADO_LIGADO=1
+estado preparando
 # Worktree e relatório nunca entram no git do projeto.
 for d in .claude/worktrees/ .claude/esteira/; do
   git -C "$RAIZ" check-ignore -q "$d" || echo "/$d" >> "$(git -C "$RAIZ" rev-parse --git-common-dir)/info/exclude"
@@ -101,7 +124,6 @@ no_worktree executor preparar_banco > "$REL/banco-executor.log" 2>&1 || morre "a
 
 # --- os três papéis ----------------------------------------------------------------
 
-GASTO=0
 SESSAO=$(cat "$REL/sessao" 2>/dev/null || true)
 soma() { GASTO=$(awk -v a="$GASTO" -v b="${1:-0}" 'BEGIN{printf "%.2f", a+b}'); }
 custo() { printf '%.2f' "$(jq -r '.total_cost_usd // 0' "$1" 2>/dev/null || echo 0)"; }
@@ -109,6 +131,7 @@ custo() { printf '%.2f' "$(jq -r '.total_cost_usd // 0' "$1" 2>/dev/null || echo
 executor() { # rodada, texto
   local saida=$REL/executor-$1.json extra=()
   [ -n "$SESSAO" ] && extra=(--resume "$SESSAO")
+  RODADA_ATUAL=$1; estado executor
   diz "executor, rodada $1"
   no_worktree executor claude -p "$2" "${extra[@]}" --model "$MODELO" \
     --settings "$PERMISSOES_EXECUTOR" --permission-mode dontAsk \
@@ -147,6 +170,7 @@ portoes() { # rodada → 0 se passou; senão MOTIVO
   fi
   for p in "${PORTOES[@]}"; do
     nome=${p%%|*}; cmd=${p#*|}; log=$REL/portao-$1-${nome// /}.log
+    estado portões "$nome"
     diz "portão $nome"
     if no_worktree "$db" eval "$cmd" > "$log" 2>&1; then continue; fi
     if so_instaveis "$log"; then
@@ -168,6 +192,8 @@ fotografar() { # um commit só no branch, sempre a partir da base
 
 revisar() { # rodada → 0 se todos aprovaram; senão MOTIVO
   local r v pedido="Revise o diff $BASE..$BRANCH (task $TASK, $ARQ). Você está no worktree desse branch: a árvore de trabalho é o próprio branch."
+  [ -n "$LICOES_TEXTO" ] && pedido+=$'\n\n'"Erros que já voltaram em tasks anteriores deste projeto; confira se o diff não repete algum:"$'\n'"$LICOES_TEXTO"
+  estado revisores "${REVISORES[*]}"
   diz "revisores: ${REVISORES[*]}"
   for r in "${REVISORES[@]}"; do
     (cd "$WT" && claude -p "$pedido" --agent "$r" --settings "$PERMISSOES_REVISOR" \
@@ -197,14 +223,18 @@ LINHAS=(); INSTAVEL=(); SEM_VEREDITO=(); RESULTADO=""
 PEDIDO=$(sed -e "s|{PASTA}|$PASTA_DE_TRABALHO|g" -e "s|{BRANCH}|$BRANCH|g" -e "s|{TASK}|$TASK|g" \
   -e "s|{FATIA}|$FATIA|g" -e "s|{ARQUIVO_TASKS}|$ARQ|g" -e "s|{RAIZ}|$WT|g" "$PROMPT_EXECUTOR")
 [ -n "$NOTAS_DO_EXECUTOR" ] && PEDIDO+=$'\n\n'"Deste projeto:"$'\n'"$NOTAS_DO_EXECUTOR"
+# As lições mais recentes primeiro, no máximo 40.
+LICOES_TEXTO=$( [ -f "$LICOES" ] && grep '^- ' "$LICOES" | tail -40 || true)
+[ -n "$LICOES_TEXTO" ] && PEDIDO+=$'\n\n'"Lições de tasks anteriores deste projeto (cada uma já custou uma reprovação):"$'\n'"$LICOES_TEXTO"
 
 # Continuando, a numeração segue a das voltas anteriores e o pedido é o dela.
 primeira=1
 if [ -n "$CONTINUAR" ]; then
   primeira=$(( $(ls "$REL"/executor-*.json | wc -l) + 1 ))
+  echo "$CONTINUAR" > "$REL/reprovacao-$primeira-pedido.md"
   PEDIDO="Mais uma rodada, pedida por quem revisa depois de ler o relatório:"$'\n\n'"$CONTINUAR"$'\n\n'"Conserte, cubra com teste e rode de novo as verificações."
 fi
-LIMITE=$((primeira + RODADAS - 1))
+LIMITE=$((primeira + RODADAS - 1)); LIMITE_ATUAL=$LIMITE
 rodada=$primeira
 executor $rodada "$PEDIDO"
 while :; do
@@ -231,9 +261,52 @@ while :; do
   executor $rodada "$MOTIVO"
 done
 
+ultima=$((rodada > LIMITE ? LIMITE : rodada))
+
+# --- lições ------------------------------------------------------------------------
+# Só quando esta execução levou reprovação. Um modelo barato lê as reprovações e as
+# lições que já existem e devolve só o que vale para outras tasks.
+NOVAS=()
+reprovacoes=$(for i in $(seq "$primeira" "$ultima"); do
+  for f in "$REL/reprovacao-$i-pedido.md" "$REL/reprovacao-$i.md"; do
+    [ -f "$f" ] && { echo "## ${f##*/}"; head -c 6000 "$f"; echo; }
+  done
+done)
+if [ -n "$reprovacoes" ]; then
+  estado lições
+  diz "lições"
+  pedido_licao="Abaixo, as reprovações que a $TASK da fatia $FATIA levou na esteira (portões, revisores e pedidos de quem revisa) e as lições que o projeto já tem.
+
+Escreva só lições NOVAS que valem para tasks futuras deste projeto: o erro que se repetiria em outra task, dito como regra curta e acionável (\"faça X\", \"nunca Y\", \"quando A, confira B\"). Uma por linha, começando com \"- \", no máximo 2.
+Fora: o que só vale para esta task (nome de função, campo ou regra de negócio dela), o que já está nas lições, falha de teste instável, e qualquer dado (nome, número, valor).
+Se não houver lição geral, responda só NENHUMA.
+
+# Lições que já existem
+${LICOES_TEXTO:-(nenhuma)}
+
+# Reprovações
+$reprovacoes"
+  (cd "$WT" && claude -p "$pedido_licao" --model haiku --settings "$PERMISSOES_REVISOR" \
+    --permission-mode dontAsk --max-budget-usd 0.3 --output-format json \
+    < /dev/null > "$REL/licoes.json" 2>/dev/null || true)
+  soma "$(custo "$REL/licoes.json")"
+  while IFS= read -r l; do
+    [ -n "$l" ] && NOVAS+=("$l")
+  done < <(jq -r '.result // ""' "$REL/licoes.json" 2>/dev/null | grep -E '^- .{10,}' | head -2 || true)
+  if [ ${#NOVAS[@]} -gt 0 ]; then
+    # flock: no paralelo, duas esteiras podem fechar juntas.
+    (
+      flock 9
+      [ -s "$LICOES" ] || printf '# Lições da esteira\n\nO que uma reprovação ensinou e vale para as próximas tasks. Entra no pedido do\nexecutor e dos revisores. Apague a que não servir; a esteira escreve aqui sozinha.\n\n' > "$LICOES"
+      for l in "${NOVAS[@]}"; do echo "$l _($FATIA $TASK, $(date +%d/%m))_" >> "$LICOES"; done
+    ) 9>"$LICOES.lock"
+    rm -f "$LICOES.lock"
+    diz "lições novas: ${#NOVAS[@]}"
+  fi
+fi
+
 # --- relatório ---------------------------------------------------------------------
 
-ultima=$((rodada > LIMITE ? LIMITE : rodada))
 {
   echo "# Esteira · $FATIA $TASK · $RESULTADO"
   echo
@@ -250,6 +323,12 @@ ultima=$((rodada > LIMITE ? LIMITE : rodada))
     [ -f "$REL/$r-$ultima.md" ] && { echo; echo "### $r"; cat "$REL/$r-$ultima.md"; }
   done
   echo
+  if [ ${#NOVAS[@]} -gt 0 ]; then
+    echo "## Lições novas (gravadas em ${LICOES#$RAIZ/})"
+    echo
+    printf '%s\n' "${NOVAS[@]}"
+    echo
+  fi
   echo "## O resumo do executor"
   echo
   jq -r '.result // "(sem resumo)"' "$REL/executor-$ultima.json" 2>/dev/null || echo "(sem resumo)"
@@ -261,5 +340,6 @@ ultima=$((rodada > LIMITE ? LIMITE : rodada))
   echo "- jogar fora: \`git worktree remove --force $WT && git branch -D $BRANCH\`"
 } > "$REL/relatorio.md"
 
+[ "$RESULTADO" = "aprovado" ] && estado aprovado || estado reprovado "$RESULTADO"
 diz "$RESULTADO · US\$ $GASTO · relatório em $REL/relatorio.md"
 [ "$RESULTADO" = "aprovado" ]

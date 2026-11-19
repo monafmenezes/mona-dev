@@ -18,7 +18,7 @@ durável, e `/clear` não salva nada.
 | `/prompt` | gera o prompt colável pra uma sessão limpa, com o modelo sugerido |
 | `/projeto-novo` | prepara um projeto: `CLAUDE.md` enxuto + `.claude/` |
 | `/revisao-mecanica` | checagem de padrão de texto no diff (segredo, debug, conflito), roda em Haiku |
-| `/esteira` | passa uma task do `tasks.md` por executor (`claude -p` em worktree, banco descartável), portões por fora e revisores, com volta até 3 rodadas; o projeto se descreve em `.claude/esteira.sh` (modelo em `esteira/projeto.exemplo.sh`) |
+| `/esteira` | passa uma task do `tasks.md` por executor (`claude -p` em worktree, banco descartável), portões por fora e revisores, com volta até 3 rodadas; o projeto se descreve em `.claude/esteira.sh` (modelo em `esteira/projeto.exemplo.sh`). Várias tasks de uma vez rodam em paralelo; reprovações viram lições em `.claude/esteira-licoes.md`; `esteira/painel.sh` é a tela local |
 | agents `revisor-*` | compliance, migration (Sonnet) e performance (Haiku): só leem o diff e respondem `VEREDITO` com achados `bloqueia`/`aviso`; o projeto pode trocar por agents próprios |
 | skill `economia-de-contexto` | réguas de modelo, compactação e delegação |
 | skill `claude-md` | escrever e auditar `CLAUDE.md` |

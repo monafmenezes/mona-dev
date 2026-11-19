@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da esteira</title>
+<style>
+:root {
+  --fundo: #f6f5f2; --cartao: #ffffff; --linha: #e3e0d8; --texto: #22201c; --apagado: #6f6a60;
+  --executor: #5b5bd6; --portoes: #b7791f; --revisores: #2f80a8; --aprovado: #2e8b57; --reprovado: #c0392b;
+  --realce: #efeee9;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --fundo: #17171a; --cartao: #202024; --linha: #33333a; --texto: #ecebe6; --apagado: #9a978f;
+    --executor: #8b8bf0; --portoes: #e0a84a; --revisores: #5fb3dc; --aprovado: #5cc28a; --reprovado: #e8705f;
+    --realce: #2a2a30;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--texto);
+  font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 16px 20px 8px; }
+header h1 { font-size: 18px; margin: 0; }
+header .meta { color: var(--apagado); font-size: 13px; }
+main { display: grid; grid-template-columns: 1fr minmax(320px, 40%); gap: 16px; padding: 8px 20px 20px; }
+main.sem-detalhe { grid-template-columns: 1fr; }
+.quadro { display: grid; grid-template-columns: repeat(5, minmax(150px, 1fr)); gap: 10px; align-content: start; }
+.coluna h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--apagado);
+  margin: 0 0 8px; display: flex; gap: 6px; align-items: center; }
+.coluna h2 i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.cartao { background: var(--cartao); border: 1px solid var(--linha); border-left: 3px solid var(--cor);
+  border-radius: 8px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
+.cartao:hover, .cartao.aberto { background: var(--realce); }
+.cartao b { display: block; font-size: 14px; }
+.cartao .linha { color: var(--apagado); font-size: 12px; display: flex; justify-content: space-between; gap: 6px; }
+.cartao .detalhe { font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
+.cartao .alerta { color: var(--reprovado); font-size: 12px; margin-top: 4px; }
+.pulso { width: 7px; height: 7px; border-radius: 50%; background: var(--cor); display: inline-block;
+  animation: pulso 1.4s ease-in-out infinite; }
+@keyframes pulso { 50% { opacity: .25; } }
+.vazio { color: var(--apagado); font-size: 12px; padding: 6px 0; }
+aside { background: var(--cartao); border: 1px solid var(--linha); border-radius: 8px; padding: 14px;
+  min-width: 0; max-height: calc(100vh - 90px); overflow: auto; position: sticky; top: 12px; }
+aside h3 { margin: 0 0 8px; font-size: 15px; display: flex; justify-content: space-between; gap: 8px; }
+aside button { background: none; border: 1px solid var(--linha); color: var(--texto); border-radius: 6px;
+  padding: 2px 8px; cursor: pointer; font: inherit; font-size: 12px; }
+aside nav { display: flex; gap: 6px; margin-bottom: 10px; }
+aside nav button.ativo { background: var(--realce); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; margin: 0; }
+.licoes { grid-column: 1 / -1; background: var(--cartao); border: 1px solid var(--linha); border-radius: 8px; padding: 12px 14px; }
+.licoes h2 { font-size: 13px; margin: 0 0 6px; }
+.licoes ul { margin: 0; padding-left: 18px; }
+.licoes li { margin: 3px 0; }
+.fechados { grid-column: 1 / -1; color: var(--apagado); font-size: 12px; }
+.fechados summary { cursor: pointer; }
+@media (max-width: 900px) {
+  main, main.sem-detalhe { grid-template-columns: 1fr; padding: 8px 16px 16px; }
+  header { padding: 14px 16px 6px; }
+  .quadro { grid-template-columns: 1fr; }
+  aside { position: static; max-height: none; }
+}
+</style>
+</head>
+<body>
+<header><h1>Esteira</h1><span class="meta" id="meta">carregando…</span></header>
+<main class="sem-detalhe" id="main">
+  <section class="quadro" id="quadro"></section>
+  <aside id="detalhe" hidden></aside>
+</main>
+<script>
+const COLUNAS = [
+  { chave: 'executor', nome: 'Executor', fases: ['preparando', 'executor'] },
+  { chave: 'portoes', nome: 'Portões', fases: ['portões'] },
+  { chave: 'revisores', nome: 'Revisores', fases: ['revisores', 'lições'] },
+  { chave: 'aprovado', nome: 'Aprovado', fases: ['aprovado'] },
+  { chave: 'reprovado', nome: 'Reprovado', fases: ['reprovado', 'parou'] },
+];
+const TERMINAIS = ['aprovado', 'reprovado', 'parou'];
+let dados = null, aberto = null, aba = 'relatorio';
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const dinheiro = v => 'US$ ' + Number(v || 0).toFixed(2).replace('.', ',');
+function ha(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return 'agora';
+  if (s < 3600) return Math.round(s / 60) + ' min';
+  if (s < 86400) return Math.round(s / 3600) + ' h';
+  return Math.round(s / 86400) + ' d';
+}
+function coluna(c) {
+  if (!TERMINAIS.includes(c.fase) && !c.vivo) return 'reprovado';
+  return (COLUNAS.find(k => k.fases.includes(c.fase)) || COLUNAS[4]).chave;
+}
+
+function cartao(c, cor) {
+  const rodando = !TERMINAIS.includes(c.fase) && c.vivo;
+  const morto = !TERMINAIS.includes(c.fase) && !c.vivo;
+  return `<div class="cartao${aberto === c.id ? ' aberto' : ''}" style="--cor: var(--${cor})" data-id="${esc(c.id)}">
+    <b>${rodando ? '<span class="pulso"></span> ' : ''}${esc(c.fatia)} ${esc(c.task)}</b>
+    <div class="linha"><span>rodada ${c.rodada} de ${c.limite}</span><span>${dinheiro(c.gasto)}</span></div>
+    <div class="linha"><span>${esc(c.modelo)}</span><span>${ha(c.atualizado)}</span></div>
+    ${c.fase === 'portões' || c.fase === 'revisores' ? `<div class="detalhe">${esc(c.detalhe)}</div>` : ''}
+    ${c.fase === 'reprovado' || c.fase === 'parou' ? `<div class="detalhe">${esc(c.detalhe)}</div>` : ''}
+    ${morto ? '<div class="alerta">parou sem avisar (o processo morreu)</div>' : ''}
+  </div>`;
+}
+
+function desenhar() {
+  if (!dados) return;
+  const abertos = dados.cards.filter(c => c.branch_existe || !TERMINAIS.includes(c.fase));
+  const fechados = dados.cards.filter(c => !abertos.includes(c));
+  const rodando = abertos.filter(c => !TERMINAIS.includes(c.fase) && c.vivo).length;
+  const total = abertos.reduce((a, c) => a + Number(c.gasto || 0), 0);
+  document.getElementById('meta').textContent =
+    `${dados.projeto} · ${rodando} rodando · ${abertos.length} no quadro · ${dinheiro(total)} · atualizado ${new Date(dados.agora).toLocaleTimeString('pt-BR')}`;
+
+  let html = COLUNAS.map(k => {
+    const cs = abertos.filter(c => coluna(c) === k.chave).sort((a, b) => b.atualizado.localeCompare(a.atualizado));
+    return `<div class="coluna"><h2><i style="background: var(--${k.chave})"></i>${k.nome} · ${cs.length}</h2>
+      ${cs.map(c => cartao(c, k.chave)).join('') || '<div class="vazio">nada</div>'}</div>`;
+  }).join('');
+  if (fechados.length) {
+    html += `<details class="fechados"><summary>${fechados.length} já levadas ou jogadas fora</summary>
+      ${fechados.map(c => `${esc(c.fatia)} ${esc(c.task)} (${esc(c.fase)}, ${dinheiro(c.gasto)})`).join(' · ')}</details>`;
+  }
+  const licoes = (dados.licoes || '').split('\n').filter(l => l.startsWith('- '));
+  html += `<div class="licoes"><h2>Lições · ${licoes.length}</h2>${licoes.length
+    ? '<ul>' + licoes.map(l => `<li>${esc(l.slice(2))}</li>`).join('') + '</ul>'
+    : '<div class="vazio">nenhuma ainda: aparecem quando uma reprovação ensina algo que vale para outras tasks</div>'}</div>`;
+  document.getElementById('quadro').innerHTML = html;
+}
+
+async function detalhe() {
+  const el = document.getElementById('detalhe');
+  document.getElementById('main').classList.toggle('sem-detalhe', !aberto);
+  el.hidden = !aberto;
+  if (!aberto) return;
+  const c = dados.cards.find(x => x.id === aberto);
+  const arquivo = aba === 'relatorio' ? 'relatorio.md' : 'saida.log';
+  let texto;
+  try {
+    const r = await fetch(`${encodeURIComponent(aberto)}/${arquivo}?t=${Date.now()}`);
+    texto = r.ok ? await r.text() : null;
+  } catch { texto = null; }
+  if (texto === null) texto = aba === 'relatorio' ? 'O relatório sai quando a esteira termina. Veja o log.' : '(sem log)';
+  if (aba === 'log') texto = texto.split('\n').slice(-200).join('\n');
+  el.innerHTML = `<h3><span>${esc(c ? c.fatia + ' ' + c.task : aberto)}</span><button data-fechar>fechar</button></h3>
+    <nav><button data-aba="relatorio" class="${aba === 'relatorio' ? 'ativo' : ''}">Relatório</button>
+    <button data-aba="log" class="${aba === 'log' ? 'ativo' : ''}">Log</button></nav><pre>${esc(texto)}</pre>`;
+}
+
+document.addEventListener('click', e => {
+  const card = e.target.closest('.cartao');
+  if (card) {
+    aberto = aberto === card.dataset.id ? null : card.dataset.id;
+    const c = dados.cards.find(x => x.id === aberto);
+    aba = c && TERMINAIS.includes(c.fase) ? 'relatorio' : 'log';
+  } else if (e.target.dataset.aba) aba = e.target.dataset.aba;
+  else if (e.target.hasAttribute('data-fechar')) aberto = null;
+  else return;
+  desenhar(); detalhe();
+});
+
+async function atualizar() {
+  try {
+    const r = await fetch('painel.json?t=' + Date.now());
+    if (r.ok) dados = await r.json();
+  } catch { document.getElementById('meta').textContent = 'o painel.sh parou'; }
+  desenhar();
+  if (aberto && aba === 'log') detalhe();
+}
+atualizar();
+setInterval(atualizar, 3000);
+</script>
+</body>
+</html>

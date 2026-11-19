@@ -42,4 +42,4 @@ NOTAS_DO_EXECUTOR=""
 # Dado "033", devolve o caminho do tasks.md relativo à raiz.
 arquivo_de_tasks() { ls -d specs/"$1"-*/tasks.md | head -1; }
 
-# Opcional: PROMPT_EXECUTOR, PERMISSOES_EXECUTOR e PERMISSOES_REVISOR trocam os do plugin.
+# Opcional: LICOES (padrão .claude/esteira-licoes.md), PROMPT_EXECUTOR, PERMISSOES_EXECUTOR e PERMISSOES_REVISOR trocam os do plugin.
