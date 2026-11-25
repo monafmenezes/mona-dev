@@ -191,7 +191,7 @@ fotografar() { # um commit só no branch, sempre a partir da base
 }
 
 revisar() { # rodada → 0 se todos aprovaram; senão MOTIVO
-  local r v pedido="Revise o diff $BASE..$BRANCH (task $TASK, $ARQ). Você está no worktree desse branch: a árvore de trabalho é o próprio branch."
+  local r v pids=() pedido="Revise o diff $BASE..$BRANCH (task $TASK, $ARQ). Você está no worktree desse branch: a árvore de trabalho é o próprio branch."
   [ -n "$LICOES_TEXTO" ] && pedido+=$'\n\n'"Erros que já voltaram em tasks anteriores deste projeto; confira se o diff não repete algum:"$'\n'"$LICOES_TEXTO"
   estado revisores "${REVISORES[*]}"
   diz "revisores: ${REVISORES[*]}"
@@ -199,8 +199,10 @@ revisar() { # rodada → 0 se todos aprovaram; senão MOTIVO
     (cd "$WT" && claude -p "$pedido" --agent "$r" --settings "$PERMISSOES_REVISOR" \
       --permission-mode dontAsk --max-budget-usd 1.5 --output-format json \
       < /dev/null > "$REL/$r-$1.json" 2>/dev/null || true) &
+    pids+=($!)
   done
-  wait
+  # Só os revisores: um wait solto também espera o tee do exec > >(tee ...) e trava (bash 5.2).
+  wait "${pids[@]}"
   MOTIVO=""; SEM_VEREDITO=()
   for r in "${REVISORES[@]}"; do
     soma "$(custo "$REL/$r-$1.json")"
@@ -275,7 +277,8 @@ fi
 NOVAS=()
 reprovacoes=$(for i in $(seq "$primeira" "$ultima"); do
   for f in "$REL/reprovacao-$i-pedido.md" "$REL/reprovacao-$i.md"; do
-    [ -f "$f" ] && { echo "## ${f##*/}"; head -c 6000 "$f"; echo; }
+    # if, não &&: um [ -f ] falso no último arquivo vira o status do $(...) e o set -e mata o motor.
+    if [ -f "$f" ]; then echo "## ${f##*/}"; head -c 6000 "$f"; echo; fi
   done
 done)
 if [ -n "$reprovacoes" ]; then
