@@ -73,7 +73,7 @@ INICIO=$(date -Iseconds)
 
 claude auth status >/dev/null 2>&1 || morre "o claude não está logado (claude auth login)"
 command -v jq >/dev/null || morre "falta o jq"
-grep -q "\*\*$TASK\*\*" "$RAIZ/$ARQ" || morre "$TASK não está em $ARQ"
+grep -qE "\*\*$TASK\*\*|^#+ (\[.\] )?$TASK\b" "$RAIZ/$ARQ" || morre "$TASK não está em $ARQ"
 if [ -n "$CONTINUAR" ]; then
   [ -d "$WT" ] && [ -s "$REL/sessao" ] && [ -s "$REL/base" ] || morre "não há esteira de $FATIA $TASK para continuar"
   [ -z "$(git -C "$WT" status --porcelain)" ] || morre "o worktree tem mudança sem foto; confira antes de continuar"
@@ -262,6 +262,12 @@ while :; do
 done
 
 ultima=$((rodada > LIMITE ? LIMITE : rodada))
+
+# Esgotou as rodadas ou bateu o teto: fotografa o que ficou, para o CONTINUAR
+# poder retomar (ele exige o worktree limpo) e o diff do relatório mostrar o trabalho.
+if [ "$RESULTADO" != aprovado ] && [ -n "$(git -C "$WT" status --porcelain)" ]; then
+  fotografar
+fi
 
 # --- lições ------------------------------------------------------------------------
 # Só quando esta execução levou reprovação. Um modelo barato lê as reprovações e as
